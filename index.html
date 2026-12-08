@@ -101,21 +101,25 @@ footer .add{flex:0 0 72px;font-size:1em}
 
 <div class="ov menu" id="ovMenu"><div class="head"><div class="t">Rally view</div><button class="ib" data-close>✕</button></div>
   <div class="list">
+    <button class="m" id="mPull">⟳ Get rallies from the PC</button>
+    <div class="small" id="mSync"></div>
     <button class="m" id="mLoad">📂 Load rally file…</button>
     <div id="mRallies"></div>
     <button class="m" id="mNotes">📝 My notes from the rally</button>
     <button class="m" id="mTheme">Light / dark</button>
     <div style="display:flex;gap:8px"><button class="m" id="mSmall">A−  smaller text</button><button class="m" id="mBig">A+  bigger text</button></div>
     <button class="m" id="mWake">Keep the screen on: ON</button>
+    <button class="m" id="mLink">🔗 Link with the PC…</button>
     <div class="small" id="mInfo"></div>
   </div>
 </div>
 
 <div class="ov" id="ovNotes"><div class="head"><div class="t">My notes</div><button class="ib" data-close>✕</button></div>
   <div class="list">
-    <div class="small dim" style="padding:4px">Notes you add with “+ note”. “Send to PC” makes a small file – save it to Google Drive (or mail it to yourself);
-      on the PC: Roadbook ⋯ → Import notes from the phone. Importing the same file twice is safe.</div>
-    <div class="menu"><button class="m" id="nSend">📤 Send to PC</button></div>
+    <div class="small dim" style="padding:4px">Notes you add with “+ note”. At home (phone on the home Wi-Fi, RBR Recce Desk open with
+      phone access on): “Send to the PC”. Anywhere else: “Share as a file” → save to Google Drive / mail it, then on the PC:
+      Roadbook ⋯ → Import notes from the phone. Sending the same notes twice is safe.</div>
+    <div class="menu"><button class="m" id="nPC">🖥 Send to the PC (home Wi-Fi)</button><button class="m" id="nSend">📤 Share as a file</button></div>
     <div class="nlist" id="nList"></div>
     <div class="menu"><button class="m" id="nClear">🗑 Delete notes already sent</button></div>
   </div>
@@ -135,7 +139,7 @@ footer .add{flex:0 0 72px;font-size:1em}
 <script type="application/json" id="rally-data"></script>
 <script>
 "use strict";
-const VERSION = "1.0 (2026-12-08)";
+const VERSION = "1.1 (2026-12-08)";
 const $ = id => document.getElementById(id);
 const LS = {
   get(k, d){ try{ const v = localStorage.getItem("rdk." + k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } },
@@ -163,8 +167,21 @@ function useRally(name){
   pos = nav.includes(p) ? p : (nav[0] || 0);
   render();
 }
+function keepLinks(d){
+  if (d.sync && d.sync.gist && d.sync.key) LS.set("sync", d.sync);
+  if (d.pc) LS.set("pc", d.pc);
+}
+function storeRally(d){
+  if (!d || d.kind !== "rbr-recce-desk-rally" || !Array.isArray(d.items)) throw new Error("Not a rally file from RBR Recce Desk");
+  keepLinks(d); delete d.sync;
+  rallies[d.rally.name] = d;
+  const names = Object.keys(rallies);
+  if (names.length > 8) names.sort((a, b) => (rallies[a].made || "").localeCompare(rallies[b].made || "")).slice(0, names.length - 8).forEach(n => { if (n !== d.rally.name) delete rallies[n]; });
+  return LS.set("rallies", rallies);
+}
 function addRally(d, quiet){
   if (!d || d.kind !== "rbr-recce-desk-rally" || !Array.isArray(d.items)) throw new Error("Not a rally file from RBR Recce Desk");
+  keepLinks(d); delete d.sync;
   const old = rallies[d.rally.name];
   rallies[d.rally.name] = d;
   const names = Object.keys(rallies);                    // keep the newest 8 rallies
@@ -219,9 +236,10 @@ function render(){
   if (!data){
     $("hRally").textContent = "Rally view"; $("hProg").textContent = "";
     main.innerHTML = `<div class="welcome"><div class="big">No rally loaded</div>
-      <ol><li>On the PC: Roadbook → Share ▾ → <b>📱 Send to phone</b>.</li>
-      <li>Put the file on Google Drive (or download it from the phone page at home).</li>
-      <li>Here: <b>⋯ → 📂 Load rally file…</b> and pick it (Browse → Google Drive / Downloads).</li></ol>
+      <ol><li>On the PC: Roadbook → Share ▾ → <b>📱 Send to phone</b> – or on the phone page: <b>Share ▾ → 📲 Send to the Rally view app</b>.</li>
+      <li>First time only: link this app with the PC – load the rally file once (<b>⋯ → 📂 Load rally file…</b>,
+          file from the phone page's Share ▾ → Download, or from Google Drive), or <b>⋯ → 🔗 Link with the PC</b>.</li>
+      <li>After that, rallies you send arrive by themselves when you open this app.</li></ol>
       <p class="dim s1">Everything stays on this phone – it works offline, the PC can be off.</p>
       <p><button class="ib" onclick="$('file').click()">📂 Load rally file…</button></p></div>`;
     return;
@@ -342,6 +360,9 @@ function fillMenu(){
     delete rallies[x]; LS.set("rallies", rallies); if (x === curName) useRally(Object.keys(rallies)[0] || null); fillMenu();
   };
   $("mWake").textContent = "Keep the screen on: " + (prefs.wake ? "ON" : "off") + (("wakeLock" in navigator) ? "" : " (not supported here)");
+  const sy = LS.get("sync", null), last = LS.get("lastPull", null);
+  $("mSync").textContent = sy ? "Linked with the PC" + (last ? " · last checked " + localT(last).slice(11) : "") + " – new versions come by themselves when the app opens."
+                              : "Not linked yet: load a rally file once (made by the updated PC app), or 🔗 Link with the PC.";
   $("mInfo").textContent = "Viewer " + VERSION + " · notes waiting to be sent: " + LS.get("notes", []).filter(n => !n.sent).length;
 }
 $("bMenu").onclick = () => { fillMenu(); $("ovMenu").classList.add("show"); };
@@ -413,6 +434,66 @@ $("nClear").onclick = () => {
   LS.set("notes", keep); fillNotes(); render();
 };
 
+// ---------------------------------------------------------------- pull from the PC (encrypted relay: a secret GitHub gist)
+function b64bytes(s){ s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; return Uint8Array.from(atob(s), c => c.charCodeAt(0)); }
+async function decryptTxt(txt, key){
+  const raw = b64bytes(txt.trim());
+  const k = await crypto.subtle.importKey("raw", b64bytes(key), "AES-GCM", false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt({name: "AES-GCM", iv: raw.slice(0, 12)}, k, raw.slice(12));
+  return JSON.parse(await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream("gzip"))).text());
+}
+async function fileText(f){ return f.truncated ? await (await fetch(f.raw_url, {cache: "no-store"})).text() : f.content; }
+let pulling = false;
+async function pull(quiet){
+  const sy = LS.get("sync", null);
+  if (!sy){ if (!quiet) toast("Not linked with the PC yet – ⋯ → 🔗 Link with the PC"); return; }
+  if (pulling || !window.crypto || !crypto.subtle) return;
+  pulling = true;
+  try {
+    const r = await fetch("https://api.github.com/gists/" + sy.gist + "?t=" + Date.now(), {cache: "no-store"});
+    if (!r.ok) throw new Error(r.status === 404 ? "the PC's link was renewed – link again" : (r.status === 403 ? "GitHub limit – try in a few minutes" : "GitHub " + r.status));
+    const g = await r.json();
+    const idx = await decryptTxt(await fileText(g.files["index.txt"]), sy.key);
+    const got = [];
+    for (const e of idx.rallies || []){
+      const mine = rallies[e.name];
+      if (mine && (mine.made || "") >= e.made) continue;
+      const f = g.files[e.file]; if (!f) continue;
+      const d = await decryptTxt(await fileText(f), sy.key);
+      if (storeRally(d)) got.push(d.rally.title);
+    }
+    LS.set("lastPull", new Date().toISOString());
+    if (got.length){
+      toast("From the PC: " + got.join(", "));
+      useRally(curName && rallies[curName] ? curName : idx.rallies[0].name);
+    } else if (!quiet) toast("Up to date");
+  } catch (e) { if (!quiet) toast("Could not get rallies: " + e.message); }
+  finally { pulling = false; fillMenu(); }
+}
+function autoPull(){
+  const last = LS.get("lastPull", null);
+  if (navigator.onLine !== false && (!last || Date.now() - new Date(last).getTime() > 60000)) pull(true);
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") autoPull(); });
+$("mPull").onclick = () => pull(false);
+$("mLink").onclick = () => {
+  const c = (prompt("Paste the link code (phone page → Share ▾ → Link code):") || "").trim();
+  if (!c) return;
+  const m = c.match(/^([0-9a-f]{20,})\.([A-Za-z0-9_-]{40,})$/);
+  if (!m) return toast("That is not a link code");
+  LS.set("sync", {gist: m[1], key: m[2]}); toast("Linked – getting rallies…"); pull(false);
+};
+$("nPC").onclick = () => {
+  const pc = LS.get("pc", null), notes = LS.get("notes", []);
+  if (!notes.length) return toast("No notes to send");
+  if (!pc) return toast("The PC's address is not known yet – load a rally from the updated PC app first");
+  const bytes = new TextEncoder().encode(JSON.stringify(notes.map(({sent, ...n}) => n)));
+  let bin = ""; bytes.forEach(b => bin += String.fromCharCode(b));
+  const u = new URL(pc); const url = u.origin + "/notes_in?k=" + encodeURIComponent(u.searchParams.get("k") || "") + "#" + btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  window.open(url, "_blank");
+  notes.forEach(n => n.sent = true); LS.set("notes", notes); fillNotes();
+};
+
 // ---------------------------------------------------------------- start
 (function start(){
   const own = $("rally-data").textContent.trim();          // the exported file: the rally is inside the page
@@ -421,6 +502,7 @@ $("nClear").onclick = () => {
   useRally(curName && rallies[curName] ? curName : (Object.keys(rallies)[0] || null));
 })();
 wake();
+autoPull();
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
 </body>
