@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -31,6 +31,12 @@ header .t .r{font-weight:600;font-size:.82em;white-space:nowrap;overflow:hidden;
 header .t .p{font-size:.75em;color:var(--dim)}
 .ib{background:var(--card);border:0;border-radius:10px;min-width:44px;height:40px;padding:0 10px;font-size:1em}
 .ib:active{background:var(--cur)}
+html,body,button,.li,.map,.banner{touch-action:manipulation}          /* no double-tap zoom */
+button,.li{-webkit-user-select:none;user-select:none;transition:transform .08s,background-color .08s}
+button.pressed,.li.pressed{transform:scale(.94);background:var(--accent)!important;color:#fff!important}
+@keyframes inL{from{transform:translateX(28px);opacity:.3}to{transform:none;opacity:1}}
+@keyframes inR{from{transform:translateX(-28px);opacity:.3}to{transform:none;opacity:1}}
+.card.inL{animation:inL .16s ease-out} .card.inR{animation:inR .16s ease-out}
 main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 10px}
 .card{background:var(--card);border-radius:12px;padding:14px 14px 18px;margin-bottom:10px;min-height:calc(100% - 10px)}
 .dim{color:var(--dim)} .warn{color:var(--warn)} .b{font-weight:700}
@@ -141,7 +147,7 @@ footer .add{flex:0 0 72px;font-size:1em}
 <script type="application/json" id="rally-data"></script>
 <script>
 "use strict";
-const VERSION = "1.2 (2026-12-08)";
+const VERSION = "1.3 (2026-12-08)";
 const $ = id => document.getElementById(id);
 const LS = {
   get(k, d){ try{ const v = localStorage.getItem("rdk." + k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } },
@@ -321,8 +327,12 @@ function bigMap(){ const it = data.items[pos]; const o = $("bigmap"); o.innerHTM
   o.style.flexDirection = "column"; o.classList.add("show"); o.onclick = () => o.classList.remove("show"); }
 
 // ---------------------------------------------------------------- navigation
-function jump(i){ pos = i; LS.set("pos." + curName, pos); render(); }
-function move(d){ if (!nav.length) return; const k = Math.max(0, Math.min(nav.length - 1, nav.indexOf(pos) + d)); if (nav[k] !== pos) jump(nav[k]); }
+function jump(i, dir){
+  pos = i; LS.set("pos." + curName, pos); render();
+  const c = $("main").querySelector(".card");
+  if (c && dir) c.classList.add(dir > 0 ? "inL" : "inR");           // the card slides in: you see that it changed
+}
+function move(d){ if (!nav.length) return; const k = Math.max(0, Math.min(nav.length - 1, nav.indexOf(pos) + d)); if (nav[k] !== pos) jump(nav[k], d); else toast(d > 0 ? "Last stop of the rally" : "First stop of the rally"); }
 $("bBack").onclick = () => move(-1);
 $("bNext").onclick = () => move(1);
 let tx = null, ty = 0;
@@ -513,6 +523,16 @@ $("nPC").onclick = () => {
   window.open(url, "_blank");
   notes.forEach(n => n.sent = true); LS.set("notes", notes); fillNotes();
 };
+
+// ---------------------------------------------------------------- pressed buttons light up (iOS shows :active badly)
+document.addEventListener("pointerdown", e => {
+  const b = e.target.closest("button,.li"); if (!b || b.disabled) return;
+  b.classList.add("pressed"); const t0 = Date.now();
+  const off = () => { setTimeout(() => b.classList.remove("pressed"), Math.max(0, 140 - (Date.now() - t0)));
+                      ["pointerup", "pointercancel", "pointerleave"].forEach(ev => b.removeEventListener(ev, off)); };
+  ["pointerup", "pointercancel", "pointerleave"].forEach(ev => b.addEventListener(ev, off));
+}, {passive: true});
+document.addEventListener("dblclick", e => e.preventDefault(), {passive: false});
 
 // ---------------------------------------------------------------- start
 (function start(){
