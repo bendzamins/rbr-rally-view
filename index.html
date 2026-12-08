@@ -70,7 +70,7 @@ footer .add{flex:0 0 72px;font-size:1em}
 .li.cx{color:var(--dim);text-decoration:line-through}
 .menu button.m{display:block;width:100%;text-align:left;background:var(--card);border:0;border-radius:10px;padding:14px;margin:6px 0;font-size:1em}
 .menu button.m:active{background:var(--cur)}
-.menu .small{font-size:.8em;color:var(--dim);padding:4px 4px 10px}
+.menu .small{font-size:.8em;color:var(--dim);padding:4px 4px 10px;white-space:pre-line}
 .sheet{position:fixed;left:0;right:0;bottom:0;z-index:30;background:var(--card);border-radius:16px 16px 0 0;padding:14px;
   padding-bottom:max(14px,env(safe-area-inset-bottom));display:none;box-shadow:0 -6px 30px rgba(0,0,0,.4)}
 .sheet.show{display:block}
@@ -79,6 +79,9 @@ footer .add{flex:0 0 72px;font-size:1em}
 .sheet .btns button{flex:1;height:48px;border:0;border-radius:12px;background:var(--line);font-weight:600}
 .sheet .btns .ok{background:var(--accent);color:#fff}
 .welcome{padding:24px 8px;line-height:1.5}
+.tt{background:var(--bg);border-radius:10px;padding:8px 10px;margin:8px 0;font-size:.95em;line-height:1.5}
+.tt .t{font-weight:700;font-variant-numeric:tabular-nums}
+.tt .lose{color:var(--warn)} .tt .other{font-style:italic}
 .banner{background:var(--cur);border-radius:12px;padding:12px 14px;margin:0 0 10px;font-size:.92em;cursor:pointer}
 .banner b{display:block;font-size:1.05em}
 .welcome ol{padding-left:1.2em}
@@ -149,7 +152,7 @@ footer .add{flex:0 0 72px;font-size:1em}
 <script type="application/json" id="rally-data"></script>
 <script>
 "use strict";
-const VERSION = "1.4 (2026-12-09)";
+const VERSION = "1.5 (2026-12-09)";
 const $ = id => document.getElementById(id);
 const LS = {
   get(k, d){ try{ const v = localStorage.getItem("rdk." + k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } },
@@ -233,6 +236,17 @@ function mapSvg(m, big, v){                     // v = {x, y, w} visible part (b
           `<text x="${p[0]}" y="${p[1]}" fill="#fff" font-size="${r * 1.8}" font-weight="700" text-anchor="middle" dominant-baseline="central">${k + 1}</text>`);
   return s + "</svg>";
 }
+function fmtT(t){ if (t == null) return "–"; const m = Math.floor(t / 60), s = t - m * 60; return m + ":" + (s < 10 ? "0" : "") + s.toFixed(1); }
+function timesHtml(it){
+  const t = it.times, info = data.times || {};
+  if (!t) return info.group || info.car ? "" : "";
+  let h = '<div class="tt">⏱ ';
+  if (t.me != null) h += (t.any_car ? `<span class="other">My best (other car: ${esc(t.me_car)})</span> ` : "My best ") + `<span class="t">${fmtT(t.me)}</span>`;
+  else h += info.runs_read ? '<span class="dim">Not driven yet</span>' : '<span class="dim">My times not read on the PC yet</span>';
+  if (t.wr) h += ` · ${esc(info.group || "Group")} WR <span class="t">${fmtT(t.wr)}</span>`;
+  if (t.gap != null) h += `<br><span class="${t.gap > 0 ? "lose" : ""}">${t.gap > 0 ? "+" : ""}${t.gap.toFixed(1)} s${t.gap_km != null ? " · " + (t.gap_km > 0 ? "+" : "") + t.gap_km.toFixed(2) + " s/km" : ""}</span>`;
+  return h + "</div>";
+}
 function stageLine(x){ return (x.ss ? x.ss + "  " : "") + x.name; }
 function itemText(x){
   if (x.k === "leg") return "LEG " + x.n;
@@ -286,6 +300,7 @@ function render(){
     if (it.pace) h += `<span class="chip ${paceCls(it.pace)}">${esc(paceTxt(it.pace))}</span>`;
     if (it.grief) h += `<span class="chip c-grief">Grief: ${esc(it.grief.level)}</span>`;
     h += `</div>`;
+    h += timesHtml(it);
     if (it.cond){
       const c = it.cond;
       h += `<div class="chips s2"><span class="chip ${c.road === "wet" ? "c-wet" : (c.road === "damp" ? "c-damp" : "")}">${esc((c.road || "").replace(/^./, s => s.toUpperCase()) + (c.wear ? " · " + c.wear : ""))}</span>${c.fog ? '<span class="chip c-grief">Heavy fog</span>' : ""}</div>`;
@@ -425,7 +440,8 @@ function fillMenu(){
   const sy = LS.get("sync", null), last = LS.get("lastPull", null);
   $("mSync").textContent = sy ? "Linked with the PC" + (last ? " · last checked " + localT(last).slice(11) : "") + " – new versions come by themselves when the app opens."
                               : "Not linked yet: load a rally file once (made by the updated PC app), or 🔗 Link with the PC.";
-  $("mInfo").textContent = "Viewer " + VERSION + " · notes waiting to be sent: " + LS.get("notes", []).filter(n => !n.sent).length;
+  const ti = (data && data.times) || {};
+  $("mInfo").textContent = (ti.car ? "Car: " + ti.car + (ti.group ? " (" + ti.group + ")" : "") + " · my times as of " + (ti.runs_at || "–") + " · WR read " + (ti.wr_read || "–") + "\n" : "") + "Viewer " + VERSION + " · notes waiting to be sent: " + LS.get("notes", []).filter(n => !n.sent).length;
 }
 $("bMenu").onclick = () => { fillMenu(); $("ovMenu").classList.add("show"); };
 $("mLoad").onclick = () => $("file").click();
