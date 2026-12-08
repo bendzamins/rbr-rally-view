@@ -73,6 +73,8 @@ footer .add{flex:0 0 72px;font-size:1em}
 .sheet .btns button{flex:1;height:48px;border:0;border-radius:12px;background:var(--line);font-weight:600}
 .sheet .btns .ok{background:var(--accent);color:#fff}
 .welcome{padding:24px 8px;line-height:1.5}
+.banner{background:var(--cur);border-radius:12px;padding:12px 14px;margin:0 0 10px;font-size:.92em;cursor:pointer}
+.banner b{display:block;font-size:1.05em}
 .welcome ol{padding-left:1.2em}
 .toast{position:fixed;left:50%;bottom:110px;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:8px 14px;border-radius:10px;
   font-size:.85em;z-index:40;opacity:0;transition:opacity .3s;pointer-events:none;max-width:90vw;text-align:center}
@@ -139,7 +141,7 @@ footer .add{flex:0 0 72px;font-size:1em}
 <script type="application/json" id="rally-data"></script>
 <script>
 "use strict";
-const VERSION = "1.1 (2026-12-08)";
+const VERSION = "1.2 (2026-12-08)";
 const $ = id => document.getElementById(id);
 const LS = {
   get(k, d){ try{ const v = localStorage.getItem("rdk." + k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } },
@@ -171,9 +173,10 @@ function keepLinks(d){
   if (d.sync && d.sync.gist && d.sync.key) LS.set("sync", d.sync);
   if (d.pc) LS.set("pc", d.pc);
 }
+function unremove(name){ const rm = LS.get("removed", {}); if (name in rm){ delete rm[name]; LS.set("removed", rm); } }
 function storeRally(d){
   if (!d || d.kind !== "rbr-recce-desk-rally" || !Array.isArray(d.items)) throw new Error("Not a rally file from RBR Recce Desk");
-  keepLinks(d); delete d.sync;
+  keepLinks(d); delete d.sync; unremove(d.rally.name);
   rallies[d.rally.name] = d;
   const names = Object.keys(rallies);
   if (names.length > 8) names.sort((a, b) => (rallies[a].made || "").localeCompare(rallies[b].made || "")).slice(0, names.length - 8).forEach(n => { if (n !== d.rally.name) delete rallies[n]; });
@@ -181,7 +184,7 @@ function storeRally(d){
 }
 function addRally(d, quiet){
   if (!d || d.kind !== "rbr-recce-desk-rally" || !Array.isArray(d.items)) throw new Error("Not a rally file from RBR Recce Desk");
-  keepLinks(d); delete d.sync;
+  keepLinks(d); delete d.sync; unremove(d.rally.name);
   const old = rallies[d.rally.name];
   rallies[d.rally.name] = d;
   const names = Object.keys(rallies);                    // keep the newest 8 rallies
@@ -233,9 +236,11 @@ function render(){
   document.documentElement.style.setProperty("--fs", prefs.size + "px");
   const main = $("main");
   $("foot").style.display = data ? "" : "none";
+  const banner = LS.get("sync", null) ? "" : `<div class="banner" onclick="linkFlow()"><b>🔗 Link this app with the PC (once)</b>
+    On the phone page: Share ▾ → Link code → Copy. Then tap here – the code is pasted and your rallies come by themselves.</div>`;
   if (!data){
     $("hRally").textContent = "Rally view"; $("hProg").textContent = "";
-    main.innerHTML = `<div class="welcome"><div class="big">No rally loaded</div>
+    main.innerHTML = banner + `<div class="welcome"><div class="big">No rally loaded</div>
       <ol><li>On the PC: Roadbook → Share ▾ → <b>📱 Send to phone</b> – or on the phone page: <b>Share ▾ → 📲 Send to the Rally view app</b>.</li>
       <li>First time only: link this app with the PC – load the rally file once (<b>⋯ → 📂 Load rally file…</b>,
           file from the phone page's Share ▾ → Download, or from Google Drive), or <b>⋯ → 🔗 Link with the PC</b>.</li>
@@ -305,7 +310,7 @@ function render(){
     if (nx.length) h += `<div class="sec dim s0" style="clear:both">Next: ${esc(nx.join("   →   "))}</div>`;
     h += `</div>`;
   } else h += `<div class="card dim">Empty rally.</div>`;
-  main.innerHTML = h;
+  main.innerHTML = banner + h;
   main.scrollTop = 0;
   $("bNote").style.visibility = it.k === "stage" && it.sid ? "visible" : "hidden";
   $("bBack").disabled = nav.indexOf(pos) <= 0; $("bNext").disabled = nav.indexOf(pos) >= nav.length - 1;
@@ -357,6 +362,7 @@ function fillMenu(){
   const del = $("mDel"); if (del) del.onclick = () => {
     const n = prompt("Type the number of the rally to remove:\n" + names.map((x, i) => (i + 1) + ". " + rallies[x].rally.title).join("\n"));
     const x = names[(parseInt(n) || 0) - 1]; if (!x) return;
+    const rm = LS.get("removed", {}); rm[x] = rallies[x].made || ""; LS.set("removed", rm);   // don't pull it back unless a newer one is sent
     delete rallies[x]; LS.set("rallies", rallies); if (x === curName) useRally(Object.keys(rallies)[0] || null); fillMenu();
   };
   $("mWake").textContent = "Keep the screen on: " + (prefs.wake ? "ON" : "off") + (("wakeLock" in navigator) ? "" : " (not supported here)");
@@ -456,8 +462,9 @@ async function pull(quiet){
     const idx = await decryptTxt(await fileText(g.files["index.txt"]), sy.key);
     const got = [];
     for (const e of idx.rallies || []){
-      const mine = rallies[e.name];
+      const mine = rallies[e.name], rm = LS.get("removed", {});
       if (mine && (mine.made || "") >= e.made) continue;
+      if (!mine && rm[e.name] != null && rm[e.name] >= e.made) continue;      // removed on the phone, nothing newer sent
       const f = g.files[e.file]; if (!f) continue;
       const d = await decryptTxt(await fileText(f), sy.key);
       if (storeRally(d)) got.push(d.rally.title);
@@ -465,24 +472,37 @@ async function pull(quiet){
     LS.set("lastPull", new Date().toISOString());
     if (got.length){
       toast("From the PC: " + got.join(", "));
-      useRally(curName && rallies[curName] ? curName : idx.rallies[0].name);
+      useRally(curName && rallies[curName] ? curName : (idx.rallies.map(e => e.name).find(n => rallies[n]) || null));
     } else if (!quiet) toast("Up to date");
   } catch (e) { if (!quiet) toast("Could not get rallies: " + e.message); }
   finally { pulling = false; fillMenu(); }
 }
 function autoPull(){
   const last = LS.get("lastPull", null);
-  if (navigator.onLine !== false && (!last || Date.now() - new Date(last).getTime() > 60000)) pull(true);
+  if (navigator.onLine !== false && (!last || Date.now() - new Date(last).getTime() > 20000)) pull(true);
 }
+async function checkUpdate(){                 // iPhone keeps the app in memory: reload when a newer viewer is online
+  if (location.protocol !== "https:" || navigator.onLine === false) return;
+  try {
+    const t = await (await fetch("./?v=" + Date.now(), {cache: "no-store"})).text();
+    const m = t.match(/const VERSION = "([^"]+)"/);
+    if (m && m[1] !== VERSION) location.reload();
+  } catch (e) {}
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkUpdate(); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") autoPull(); });
 $("mPull").onclick = () => pull(false);
-$("mLink").onclick = () => {
-  const c = (prompt("Paste the link code (phone page → Share ▾ → Link code):") || "").trim();
-  if (!c) return;
-  const m = c.match(/^([0-9a-f]{20,})\.([A-Za-z0-9_-]{40,})$/);
-  if (!m) return toast("That is not a link code");
-  LS.set("sync", {gist: m[1], key: m[2]}); toast("Linked – getting rallies…"); pull(false);
-};
+const CODE_RE = /([0-9a-f]{20,})\.([A-Za-z0-9_-]{40,})/;
+async function linkFlow(){
+  let c = "";
+  try { if (navigator.clipboard && navigator.clipboard.readText) c = await navigator.clipboard.readText(); } catch (e) {}
+  if (!CODE_RE.test(c || "")) c = prompt("Paste the link code (phone page → Share ▾ → Link code → Copy):") || "";
+  const m = c.trim().match(CODE_RE);
+  if (!m){ if (c) toast("That is not a link code"); return; }
+  LS.set("sync", {gist: m[1], key: m[2]}); LS.set("lastPull", null);
+  $("ovMenu").classList.remove("show"); render(); toast("Linked – getting rallies…"); pull(false);
+}
+$("mLink").onclick = linkFlow;
 $("nPC").onclick = () => {
   const pc = LS.get("pc", null), notes = LS.get("notes", []);
   if (!notes.length) return toast("No notes to send");
@@ -503,6 +523,7 @@ $("nPC").onclick = () => {
 })();
 wake();
 autoPull();
+setTimeout(checkUpdate, 1500);
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
 </body>
