@@ -93,6 +93,26 @@ footer .add{flex:0 0 72px;font-size:1em}
 #bigmap svg{width:100%;height:100%;display:block}
 #bigmap .x{position:absolute;top:max(12px,env(safe-area-inset-top));right:12px}
 .nlist .n{background:var(--card);border-radius:10px;padding:10px;margin:6px 0}
+/* calendar (1.6): month grid on the top half, coming up underneath */
+#ovCal .head .t{text-align:center}
+#cGrid{flex:0 0 46%;display:flex;flex-direction:column;padding:0 6px 4px}
+.cdays{display:grid;grid-template-columns:repeat(7,1fr);font-size:.7em;color:var(--dim);text-align:center;padding:0 0 3px}
+.cwk{flex:1;position:relative;border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(7,1fr);min-height:0}
+.cd{font-size:.8em;text-align:center;padding-top:3px}
+.cd span{display:inline-block;min-width:1.75em;height:1.75em;line-height:1.75em;border-radius:50%}
+.cd.out{opacity:.35}
+.cd.today span{background:var(--accent);color:#fff;font-weight:700}
+.cd.sel span{box-shadow:0 0 0 2px var(--fg)}
+.cbar{position:absolute;height:5px;border-radius:3px;pointer-events:none}
+.cbar.past{opacity:.35}
+.cmore{position:absolute;font-size:.6em;color:var(--dim);pointer-events:none}
+#cList{border-top:1px solid var(--line);padding-top:8px}
+.ci{display:flex;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.ci .dot{width:11px;height:11px;border-radius:50%;margin-top:.4em;flex:0 0 11px}
+.ci .x{flex:1;min-width:0} .ci .s{font-size:.8em;color:var(--dim)} .ci .go{color:var(--accent);align-self:center;font-size:1.3em}
+.ci .more{font-size:.85em;margin-top:4px}
+.ci.past .x{opacity:.55}
+.behind{color:var(--warn)}
 </style>
 </head>
 <body class="dark">
@@ -100,6 +120,7 @@ footer .add{flex:0 0 72px;font-size:1em}
   <header>
     <button class="ib" id="bList" aria-label="Run order">☰</button>
     <div class="t"><div class="r" id="hRally">Rally view</div><div class="p" id="hProg"></div></div>
+    <button class="ib" id="bCal" aria-label="Calendar">📅</button>
     <button class="ib" id="bMenu" aria-label="Menu">⋯</button>
   </header>
   <main id="main"></main>
@@ -140,6 +161,10 @@ footer .add{flex:0 0 72px;font-size:1em}
 
 <div class="ov" id="bigmap"></div>
 
+<div class="ov" id="ovCal"><div class="head"><button class="ib" id="cPrev" aria-label="Previous month">◀</button><div class="t" id="cTitle"></div>
+  <button class="ib" id="cNext" aria-label="Next month">▶</button><button class="ib" id="cToday">Today</button><button class="ib" data-close>✕</button></div>
+  <div id="cGrid"></div><div class="list" id="cList"></div></div>
+
 <div class="sheet" id="sheet">
   <div class="lbl" id="sTitle">After-stage note</div>
   <textarea id="sText" placeholder="e.g. cut at the 2nd right after the bridge – stay wide"></textarea>
@@ -152,7 +177,7 @@ footer .add{flex:0 0 72px;font-size:1em}
 <script type="application/json" id="rally-data"></script>
 <script>
 "use strict";
-const VERSION = "1.5 (2026-12-09)";
+const VERSION = "1.6 (2026-12-09)";
 const $ = id => document.getElementById(id);
 const LS = {
   get(k, d){ try{ const v = localStorage.getItem("rdk." + k); return v == null ? d : JSON.parse(v); }catch(e){ return d; } },
@@ -270,7 +295,7 @@ function render(){
       <li>First time only: link this app with the PC – load the rally file once (<b>⋯ → 📂 Load rally file…</b>,
           file from the phone page's Share ▾ → Download, or from Google Drive), or <b>⋯ → 🔗 Link with the PC</b>.</li>
       <li>After that, rallies you send arrive by themselves when you open this app.</li></ol>
-      <p class="dim s1">Everything stays on this phone – it works offline, the PC can be off.</p>
+      <p class="dim s1">Everything stays on this phone – it works offline, the PC can be off. 📅 at the top = your rally calendar.</p>
       <p><button class="ib" onclick="$('file').click()">📂 Load rally file…</button></p></div>`;
     return;
   }
@@ -541,6 +566,9 @@ async function pull(quiet){
       const d = await decryptTxt(await fileText(f), sy.key);
       if (storeRally(d)) got.push(d.rally.title);
     }
+    const cf = g.files["cal.txt"];                                          // the calendar (1.6)
+    if (cf){ try { const c = await decryptTxt(await fileText(cf), sy.key), old = LS.get("cal", null);
+      if (!old || (old.made || "") < (c.made || "")){ LS.set("cal", c); if ($("ovCal").classList.contains("show")) drawCal(); } } catch (e) { console.error(e); } }
     LS.set("lastPull", new Date().toISOString());
     if (got.length){
       toast("From the PC: " + got.join(", "));
@@ -585,6 +613,104 @@ $("nPC").onclick = () => {
   window.open(url, "_blank");
   notes.forEach(n => n.sent = true); LS.set("notes", notes); fillNotes();
 };
+
+
+// ---------------------------------------------------------------- calendar (1.6): the PC's rallies with dates, sent with the rallies
+const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+const cal = {y: 0, m: 0, sel: null, open: null};
+function dOf(iso){ const p = iso.split("-").map(Number); return new Date(p[0], p[1] - 1, p[2]); }
+function isoOf(d){ const z = n => String(n).padStart(2, "0"); return d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate()); }
+function addD(d, n){ const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+function daysTo(iso, from){ return Math.round((dOf(iso) - dOf(from)) / 86400000); }
+function dm(iso, y){ const p = iso.split("-"); return p[2] + "." + p[1] + "." + (y ? p[0] : ""); }
+function span(r){ return r.start === r.end ? dm(r.start, true) : (r.start.slice(0, 4) === r.end.slice(0, 4) ? dm(r.start) + "–" + dm(r.end, true) : dm(r.start, true) + " – " + dm(r.end, true)); }
+function calRallies(){ const c = LS.get("cal", null); return c && Array.isArray(c.rallies) ? c.rallies : []; }
+function openCal(){
+  const t = new Date(); if (!cal.y){ cal.y = t.getFullYear(); cal.m = t.getMonth(); }
+  cal.sel = null; cal.open = null; drawCal(); $("ovCal").classList.add("show");
+  autoPull();
+}
+function shiftCal(d){ cal.m += d; if (cal.m < 0){ cal.m = 11; cal.y--; } if (cal.m > 11){ cal.m = 0; cal.y++; } cal.sel = null; drawCal(); }
+function drawCal(){
+  const today = isoOf(new Date()), all = calRallies();
+  $("cTitle").textContent = MONTHS[cal.m] + " " + cal.y;
+  const first = new Date(cal.y, cal.m, 1), g0 = addD(first, -((first.getDay() + 6) % 7));
+  const last = new Date(cal.y, cal.m + 1, 0), weeks = Math.ceil((daysTo(isoOf(last), isoOf(g0)) + 1) / 7);
+  const gEnd = isoOf(addD(g0, weeks * 7 - 1)), g0i = isoOf(g0);
+  const vis = all.filter(r => r.end >= g0i && r.start <= gEnd).sort((a, b) => a.start.localeCompare(b.start) || b.end.localeCompare(a.end));
+  const laneEnd = [];                                   // the same rally keeps its lane in every week
+  vis.forEach(r => { let l = laneEnd.findIndex(e => e < r.start); if (l < 0) l = laneEnd.length; laneEnd[l] = r.end; r._lane = l; });
+  const MAX = 4;
+  let h = '<div class="cdays">' + ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(d => `<div>${d}</div>`).join("") + "</div>";
+  for (let w = 0; w < weeks; w++){
+    const ws = isoOf(addD(g0, w * 7)), we = isoOf(addD(g0, w * 7 + 6));
+    h += '<div class="cwk">';
+    for (let k = 0; k < 7; k++){
+      const d = addD(g0, w * 7 + k), di = isoOf(d);
+      h += `<div class="cd${d.getMonth() !== cal.m ? " out" : ""}${di === today ? " today" : ""}${di === cal.sel ? " sel" : ""}" data-d="${di}"><span>${d.getDate()}</span></div>`;
+    }
+    const hidden = {};
+    vis.filter(r => r.end >= ws && r.start <= we).forEach(r => {
+      const a = Math.max(0, daysTo(r.start, ws)), b = Math.min(6, daysTo(r.end, ws));
+      if (r._lane >= MAX){ for (let k = a; k <= b; k++) hidden[k] = (hidden[k] || 0) + 1; return; }
+      const l = (a / 7 * 100).toFixed(3), wd = ((b - a + 1) / 7 * 100).toFixed(3);
+      h += `<div class="cbar${r.end < today ? " past" : ""}" style="left:calc(${l}% + ${r.start >= ws ? 3 : 0}px);width:calc(${wd}% - ${(r.start >= ws ? 3 : 0) + (r.end <= we ? 3 : 0)}px);` +
+           `top:calc(1.75em + ${r._lane * 8}px);background:${esc(r.colour || "#8A8A8A")}"></div>`;
+    });
+    Object.entries(hidden).forEach(([k, n]) => h += `<div class="cmore" style="left:${(k / 7 * 100).toFixed(3)}%;width:${(100 / 7).toFixed(3)}%;text-align:center;top:calc(1.75em + ${MAX * 8}px)">+${n}</div>`);
+    h += "</div>";
+  }
+  $("cGrid").innerHTML = h;
+  $("cGrid").querySelectorAll(".cd").forEach(el => el.onclick = () => { cal.sel = cal.sel === el.dataset.d ? null : el.dataset.d; cal.open = null; drawCal(); });
+  fillCalList(all, today);
+}
+function rallyHead(r){ return [r.champ, r.season && "S" + r.season, r.round && "R" + r.round].filter(Boolean).join(" "); }
+function fillCalList(all, today){
+  const c = LS.get("cal", null), soonDays = (c && c.soon_days) || 14;
+  let list, title, empty = "";
+  if (cal.sel){
+    list = all.filter(r => r.start <= cal.sel && r.end >= cal.sel);
+    title = "On " + dm(cal.sel, true); empty = "No rally on this day.";
+  } else {
+    list = all.filter(r => r.end >= today && daysTo(r.start, today) <= soonDays);
+    title = "Coming up – next " + soonDays + " days";
+    if (!list.length){ const nx = all.find(r => r.start > today);
+      empty = "Nothing starts in the next 2 weeks." + (nx ? ` Next: ${rallyHead(nx) || nx.title} – in ${daysTo(nx.start, today)} days.` : ""); }
+  }
+  list = list.slice().sort((a, b) => a.start.localeCompare(b.start) || a.name.localeCompare(b.name));
+  let h = `<div class="lbl" style="display:flex;justify-content:space-between"><span>${esc(title)}</span>${cal.sel ? '<span id="cBack" style="color:var(--accent);text-transform:none">Coming up ›</span>' : ""}</div>`;
+  if (!c) h += `<div class="dim" style="padding:10px 4px">No calendar from the PC yet. It comes with the rallies once the PC app (linked with this phone) has been opened.</div>`;
+  else if (!list.length) h += `<div class="dim" style="padding:10px 4px">${esc(empty)}</div>`;
+  list.forEach(r => {
+    const dl = daysTo(r.start, today), de = daysTo(r.end, today);
+    const when = de < 0 ? "finished" : dl <= 0 ? (de === 0 ? "running – ends today" : `running – ends in ${de} day${de === 1 ? "" : "s"}`)
+               : dl === 1 ? "starts tomorrow" : `in ${dl} days`;
+    const rc = r.recce, behind = rc && rc[0] < rc[1] && dl <= 7 && de >= 0;   // the only highlight: close + not recce'd
+    const on = !!rallies[r.name], hd = rallyHead(r);
+    h += `<div class="ci${de < 0 ? " past" : ""}" data-n="${esc(r.name)}"><div class="dot" style="background:${esc(r.colour || "#8A8A8A")}"></div><div class="x">` +
+         `<div>${esc(hd ? hd + " – " + r.title : r.title)}</div><div class="s">${esc(when)} · ${esc(span(r))}${rc ? ` · <span class="${behind ? "behind" : ""}">recce ${rc[0]}/${rc[1]}</span>` : ""}</div>`;
+    if (cal.open === r.name && !on) h += `<div class="more">${esc([r.car && "Car: " + r.car, r.klass && "Class: " + r.klass].filter(Boolean).join(" · ") || "No car / class set")}` +
+         `<div class="s">${rc ? "Not on this phone yet – it comes by itself 2 weeks before the start (or Send to phone on the PC)." : "No stages yet."}</div></div>`;
+    h += `</div>${on ? '<div class="go">›</div>' : ""}</div>`;
+  });
+  $("cList").innerHTML = h;
+  const back = $("cBack"); if (back) back.onclick = () => { cal.sel = null; drawCal(); };
+  $("cList").querySelectorAll(".ci").forEach(el => el.onclick = () => {
+    const n = el.dataset.n;
+    if (rallies[n]){ useRally(n); $("ovCal").classList.remove("show"); return; }
+    cal.open = cal.open === n ? null : n; fillCalList(calRallies(), isoOf(new Date()));
+  });
+}
+$("bCal").onclick = openCal;
+$("cPrev").onclick = () => shiftCal(-1);
+$("cNext").onclick = () => shiftCal(1);
+$("cToday").onclick = () => { const t = new Date(); cal.y = t.getFullYear(); cal.m = t.getMonth(); cal.sel = null; drawCal(); };
+let cx0 = null, cy0 = 0;
+$("cGrid").addEventListener("touchstart", e => { cx0 = e.touches[0].clientX; cy0 = e.touches[0].clientY; }, {passive: true});
+$("cGrid").addEventListener("touchend", e => {
+  if (cx0 == null) return; const dx = e.changedTouches[0].clientX - cx0, dy = e.changedTouches[0].clientY - cy0; cx0 = null;
+  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.4) shiftCal(dx < 0 ? 1 : -1);
+}, {passive: true});
 
 // ---------------------------------------------------------------- pressed buttons light up (iOS shows :active badly)
 document.addEventListener("pointerdown", e => {
